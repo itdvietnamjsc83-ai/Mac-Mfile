@@ -67,7 +67,9 @@ public enum CloudStatus: String, Sendable {
                           modifiedSecondsAgo: v.contentModificationDate.map { now.timeIntervalSince($0) })
         // Lỗi đi kèm đúng nhánh đã quyết định: chưa tải lên được thì là lỗi tải lên, còn lại là lỗi tải xuống.
         let err = (v.ubiquitousItemIsUploaded == false ? upErr : downErr).map { "\($0.localizedDescription) (\($0.domain) \($0.code))" }
-        return Info(status: status, detail: status == .error ? err : nil)
+        // Đang chờ vì một lý do cụ thể (vd tệp đang mở) thì cũng cho xem lý do khi rê chuột.
+        let showDetail = status == .error || (status == .syncing && v.ubiquitousItemIsUploaded == false)
+        return Info(status: status, detail: showDetail ? err : nil)
     }
 
     /// Mã lỗi đồng bộ, tách khỏi NSError để kiểm thử.
@@ -90,7 +92,9 @@ public enum CloudStatus: String, Sendable {
                 return [-1002, -1004, -1005, -1006, -2001, -2002, -2003, -2004, -2005, -2012, -2015].contains(code)
             case NSCocoaErrorDomain:
                 // 4353 NSUbiquitousFileUnavailableError, 4355 NSUbiquitousFileUbiquityServerNotAvailable.
-                return code == 4353 || code == 4355
+                // 255: OneDrive tạm dừng đồng bộ vì tệp đang mở ("Đã tạm dừng đồng bộ hóa, hãy đóng tệp để tiếp tục"),
+                // tự chạy tiếp khi đóng tệp, nên là đang chờ chứ không phải lỗi.
+                return code == 4353 || code == 4355 || code == 255
             case NSURLErrorDomain:
                 return true
             default:

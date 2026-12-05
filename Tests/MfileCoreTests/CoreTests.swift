@@ -434,6 +434,10 @@ final class CloudStatusTests: XCTestCase {
         let unsynced = CloudStatus.ErrorKind(domain: "NSFileProviderErrorDomain", code: -2007)
         XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false,
                                         uploadError: unsynced, modifiedSecondsAgo: 3600), .syncing)
+        // OneDrive tạm dừng vì tệp đang mở: chờ đồng bộ, không phải lỗi.
+        let fileOpen = CloudStatus.ErrorKind(domain: NSCocoaErrorDomain, code: 255)
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false,
+                                        uploadError: fileOpen, modifiedSecondsAgo: 3600), .syncing)
         XCTAssertTrue(CloudStatus.syncing.isTransient)
         XCTAssertFalse(CloudStatus.local.isTransient)
         XCTAssertTrue(CloudStatus.isCloudPath("/Users/a/Library/CloudStorage/OneDrive-Personal/x", home: "/Users/a"))
