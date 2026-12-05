@@ -65,8 +65,11 @@ public enum CloudStatus: String, Sendable {
                           uploadError: upErr.map { ErrorKind(domain: $0.domain, code: $0.code) },
                           downloadError: downErr.map { ErrorKind(domain: $0.domain, code: $0.code) },
                           modifiedSecondsAgo: v.contentModificationDate.map { now.timeIntervalSince($0) })
-        let err = (downErr ?? upErr).map { "\($0.localizedDescription) (\($0.domain) \($0.code))" }
-        return Info(status: status, detail: status == .error ? err : nil)
+        // Lỗi đi kèm đúng nhánh đã quyết định: chưa tải lên được thì là lỗi tải lên, còn lại là lỗi tải xuống.
+        let err = (v.ubiquitousItemIsUploaded == false ? upErr : downErr).map { "\($0.localizedDescription) (\($0.domain) \($0.code))" }
+        // Đang chờ vì một lý do cụ thể (vd tệp đang mở) thì cũng cho xem lý do khi rê chuột.
+        let showDetail = status == .error || (status == .syncing && v.ubiquitousItemIsUploaded == false)
+        return Info(status: status, detail: showDetail ? err : nil)
     }
 
     /// Mã lỗi đồng bộ, tách khỏi NSError để kiểm thử.
@@ -77,26 +80,40 @@ public enum CloudStatus: String, Sendable {
 
         /// Lỗi tạm thời khi tệp vừa tạo hoặc mất mạng: dịch vụ chưa nhận tệp, máy chủ chưa liên lạc được.
         /// Những lỗi này tự hết khi đồng bộ xong, nên hiện "Đang chờ đồng bộ" thay cho dấu chấm than.
+        /// Mã lấy theo NSFileProviderError.Code của Apple.
         public var isTransient: Bool {
             switch domain {
             case "NSFileProviderErrorDomain":
-                // -1004 serverUnreachable, -1005 noSuchItem (dịch vụ chưa biết tệp mới),
-                // -1002 syncAnchorExpired, -2003 pageExpired, -2005 cannotSynchronize (đang thử lại),
-                // -2006 providerNotFound / -2007 providerTranslocated (dịch vụ đang khởi động),
-                // -2008 olderExtensionVersionRunning, -2009 newerExtensionVersionFound.
-                return [-1004, -1005, -1002, -2003, -2005, -2006, -2007, -2008, -2009].contains(code)
+                // -1002 syncAnchorExpired/pageExpired, -1004 serverUnreachable, -1005 noSuchItem (dịch vụ chưa biết tệp mới),
+                // -1006 versionOutOfDate (đang lấy bản mới), -2001 providerNotFound, -2002 providerTranslocated,
+                // -2003 olderExtensionVersionRunning, -2004 newerExtensionVersionFound (dịch vụ đang khởi động/cập nhật),
+                // -2005 cannotSynchronize (đang thử lại), -2012 providerDomainTemporarilyUnavailable,
+                // -2015 localVersionConflictingWithServer (dịch vụ tự giải quyết xung đột).
+                return [-1002, -1004, -1005, -1006, -2001, -2002, -2003, -2004, -2005, -2012, -2015].contains(code)
             case NSCocoaErrorDomain:
                 // 4353 NSUbiquitousFileUnavailableError, 4355 NSUbiquitousFileUbiquityServerNotAvailable.
-                return code == 4353 || code == 4355
+                // 255: OneDrive tạm dừng đồng bộ vì tệp đang mở ("Đã tạm dừng đồng bộ hóa, hãy đóng tệp để tiếp tục"),
+                // tự chạy tiếp khi đóng tệp, nên là đang chờ chứ không phải lỗi.
+                return code == 4353 || code == 4355 || code == 255
             case NSURLErrorDomain:
                 return true
             default:
                 return false
             }
         }
+
+        /// Lỗi của thao tác "Giải phóng dung lượng" (xóa bản trên máy), không phải lỗi đồng bộ:
+        /// -2006 nonEvictableChildren, -2007 unsyncedEdits, -2008 nonEvictable.
+        public var isEvictionOnly: Bool {
+            domain == "NSFileProviderErrorDomain" && [-2006, -2007, -2008].contains(code)
+        }
     }
 
     /// Phần quyết định, tách riêng để kiểm thử.
+    /// Nguyên tắc giống Finder: hệ thống đã xác nhận tệp nằm trên đám mây (isUploaded) và không có gì đang chạy
+    /// thì tệp đã đồng bộ, dù thuộc tính lỗi còn sót lại từ một lần thử trước. macOS không tự xóa
+    /// ubiquitousItemUploadingError/DownloadingError khi lần thử sau thành công, nên chỉ coi lỗi là thật
+    /// khi nó đúng là thứ đang chặn tệp: lỗi tải lên khi tệp chưa lên được, lỗi tải xuống khi tệp chưa có trên máy.
     /// `modifiedSecondsAgo`: tệp vừa sửa/vừa tạo trong 2 phút thì lỗi tải lên được coi là đang chờ, chưa phải lỗi.
     public static func from(downloading: String?, isDownloading: Bool, downloadRequested: Bool = false,
                             isUploading: Bool, isUploaded: Bool,
@@ -106,16 +123,20 @@ public enum CloudStatus: String, Sendable {
         // Đang chạy thì ưu tiên hiện tiến trình, kể cả khi còn sót lỗi của lần thử trước.
         if isDownloading { return .downloading }
         if isUploading { return .uploading }
-        if let e = downloadError, !e.isTransient { return .error }
-        if let e = uploadError {
-            let fresh = (modifiedSecondsAgo ?? .infinity) < 120
-            return e.isTransient || fresh ? .syncing : .error
+        // Lỗi tải xuống chỉ có nghĩa khi tệp chưa có trên máy mà người dùng đã yêu cầu tải.
+        if notDownloaded && downloadRequested {
+            if let e = downloadError, !e.isTransient, !e.isEvictionOnly { return .error }
+            return .downloading
         }
-        // Đã bấm tải về nhưng hệ thống chưa bắt đầu: vẫn là đang tải xuống.
-        if notDownloaded && downloadRequested { return .downloading }
-        if !isUploaded { return .syncing }
-        if notDownloaded { return .onlineOnly }
-        return .local
+        if !isUploaded {
+            if let e = uploadError, !e.isEvictionOnly {
+                let fresh = (modifiedSecondsAgo ?? .infinity) < 120
+                return e.isTransient || fresh ? .syncing : .error
+            }
+            return .syncing
+        }
+        // Đã lên đám mây: lỗi còn sót không làm đổi trạng thái.
+        return notDownloaded ? .onlineOnly : .local
     }
 
     /// Bản cũ (giữ cho mã gọi cũ và kiểm thử).
