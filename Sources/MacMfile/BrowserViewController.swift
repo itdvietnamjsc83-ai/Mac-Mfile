@@ -115,6 +115,9 @@ final class BrowserViewController: NSViewController, NSSplitViewDelegate, NSTabl
         setupHelp()
         sidebar.onSelect = { [weak self] p in self?.navigate(to: p) }
         folderWatcher.onChange = { [weak self] in self?.folderDidChange() }
+        // Quay lại ứng dụng hoặc cửa sổ: kiểm tra lại thư mục, phòng khi có thay đổi lúc không theo dõi được.
+        NotificationCenter.default.addObserver(self, selector: #selector(recheckFolder), name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(recheckFolder), name: NSWindow.didBecomeKeyNotification, object: nil)
         sidebar.onOpenNewWindow = { p in (NSApp.delegate as? AppDelegate)?.openWindow(at: p) }
         sidebar.onOpenNewTab = { [weak self] p in (self?.view.window?.windowController as? MainWindowController)?.addTab(path: p) }
         NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: L10n.didChangeNotification, object: nil)
@@ -592,6 +595,13 @@ final class BrowserViewController: NSViewController, NSSplitViewDelegate, NSTabl
             cloudFastUntil = max(cloudFastUntil, Date().addingTimeInterval(10))
             rescanCloudStatus()
         }
+    }
+
+    /// Gọi khi tab được chọn và khi quay lại ứng dụng/cửa sổ: tab đang ẩn lúc thư mục thay đổi
+    /// (không nằm trong cửa sổ nên bỏ qua sự kiện) sẽ được làm mới ngay khi hiện lại.
+    @objc func recheckFolder() {
+        guard view.window != nil else { return }
+        reloadListingKeepingState()
     }
 
     private func reloadListingKeepingState() {
