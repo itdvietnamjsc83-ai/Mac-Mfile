@@ -107,6 +107,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         container.subviews.forEach { $0.removeFromSuperview() }
         activeIndex = i
         container.pin(browser.view)
+        browser.recheckFolder()
         rebuildTabStrip()
         window?.title = browser.title ?? ""
         window?.makeFirstResponder(browser.table)
