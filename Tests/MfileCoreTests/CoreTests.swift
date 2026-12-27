@@ -403,7 +403,7 @@ final class CloudStatusTests: XCTestCase {
         XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: true, hasError: false), .local)
         XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: true, isUploaded: false, hasError: false), .uploading)
         XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false, hasError: false), .syncing)
-        XCTAssertEqual(CloudStatus.from(downloading: nd, isDownloading: false, isUploading: false, isUploaded: true, hasError: true), .error)
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false, hasError: true), .error)
         // Đang tải xuống: kể cả khi vừa bấm tải mà hệ thống chưa bắt đầu.
         XCTAssertEqual(CloudStatus.from(downloading: nd, isDownloading: true, isUploading: false, isUploaded: true), .downloading)
         XCTAssertEqual(CloudStatus.from(downloading: nd, isDownloading: false, downloadRequested: true, isUploading: false, isUploaded: true), .downloading)
@@ -419,6 +419,25 @@ final class CloudStatusTests: XCTestCase {
         // Đang tải lên thì hiện tiến trình, không hiện lỗi cũ.
         XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: true, isUploaded: false,
                                         uploadError: quota, modifiedSecondsAgo: 3600), .uploading)
+        // Finder báo đã đồng bộ (isUploaded, bản trên máy là mới nhất) thì lỗi còn sót của lần thử trước không được hiện.
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: true,
+                                        uploadError: quota, modifiedSecondsAgo: 3600), .local)
+        let gone = CloudStatus.ErrorKind(domain: NSCocoaErrorDomain, code: 4097)
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: true,
+                                        downloadError: gone), .local)
+        XCTAssertEqual(CloudStatus.from(downloading: nd, isDownloading: false, isUploading: false, isUploaded: true,
+                                        downloadError: gone), .onlineOnly)
+        // Tải xuống bị từ chối thật khi người dùng yêu cầu tải.
+        XCTAssertEqual(CloudStatus.from(downloading: nd, isDownloading: false, downloadRequested: true, isUploading: false,
+                                        isUploaded: true, downloadError: gone), .error)
+        // Lỗi "giải phóng dung lượng" không phải lỗi đồng bộ.
+        let unsynced = CloudStatus.ErrorKind(domain: "NSFileProviderErrorDomain", code: -2007)
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false,
+                                        uploadError: unsynced, modifiedSecondsAgo: 3600), .syncing)
+        // OneDrive tạm dừng vì tệp đang mở: chờ đồng bộ, không phải lỗi.
+        let fileOpen = CloudStatus.ErrorKind(domain: NSCocoaErrorDomain, code: 255)
+        XCTAssertEqual(CloudStatus.from(downloading: cur, isDownloading: false, isUploading: false, isUploaded: false,
+                                        uploadError: fileOpen, modifiedSecondsAgo: 3600), .syncing)
         XCTAssertTrue(CloudStatus.syncing.isTransient)
         XCTAssertFalse(CloudStatus.local.isTransient)
         XCTAssertTrue(CloudStatus.isCloudPath("/Users/a/Library/CloudStorage/OneDrive-Personal/x", home: "/Users/a"))

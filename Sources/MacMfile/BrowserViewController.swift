@@ -602,6 +602,8 @@ final class BrowserViewController: NSViewController, NSSplitViewDelegate, NSTabl
     @objc func recheckFolder() {
         guard view.window != nil else { return }
         reloadListingKeepingState()
+        // Trạng thái đồng bộ cũng đọc lại ngay, không chờ lượt kiểm tra kế tiếp.
+        rescanCloudStatus()
     }
 
     private func reloadListingKeepingState() {
